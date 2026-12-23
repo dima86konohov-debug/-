@@ -24,6 +24,60 @@ Window.softinput_mode = 'below_target'
 if platform not in ('android', 'ios'):
     Window.size = (400, 780)
 
+
+def get_android_safe_insets_px():
+    """Возвращает (top_px, bottom_px) для Android 15/16 edge-to-edge (API 35+)."""
+    if platform != 'android':
+        return 0, 0
+    try:
+        from jnius import autoclass
+
+        PythonActivity = autoclass('org.kivy.android.PythonActivity')
+        activity = PythonActivity.mActivity
+        if activity is None:
+            return 0, 0
+
+        # В Pydroid 3 со старым targetSdk Android сам отступает от статус-бара
+        if activity.getApplicationInfo().targetSdkVersion < 35:
+            return 0, 0
+
+        top_px = 0
+        bottom_px = 0
+        decor = activity.getWindow().getDecorView()
+        insets = decor.getRootWindowInsets() if decor is not None else None
+        if insets is not None:
+            try:
+                WindowInsetsType = autoclass('android.view.WindowInsets$Type')
+                mask_top = (
+                    WindowInsetsType.statusBars()
+                    | WindowInsetsType.displayCutout()
+                )
+                top_px = int(insets.getInsets(mask_top).top)
+                bottom_px = int(
+                    insets.getInsets(WindowInsetsType.navigationBars()).bottom
+                )
+            except Exception:
+                try:
+                    top_px = int(insets.getSystemWindowInsetTop())
+                    bottom_px = int(insets.getSystemWindowInsetBottom())
+                except Exception:
+                    pass
+
+        res = activity.getResources()
+        if top_px <= 0:
+            res_id = res.getIdentifier('status_bar_height', 'dimen', 'android')
+            if res_id > 0:
+                top_px = int(res.getDimensionPixelSize(res_id))
+        if bottom_px <= 0:
+            res_id = res.getIdentifier('navigation_bar_height', 'dimen', 'android')
+            if res_id > 0:
+                bottom_px = int(res.getDimensionPixelSize(res_id))
+
+        return max(0, top_px), max(0, bottom_px)
+    except Exception:
+        return int(dp(36)), int(dp(16))
+
+
 # Справочник данных ПК-150 (ровно 23 позиции): (подпись для Spinner, сек/м)
 PIPE_DATA = [
     ("20 мм (0.23 сек/м)", 0.23),
@@ -292,7 +346,7 @@ class ThemedDropDown(DropDown):
 
 
 class PipeSpinner(Spinner):
-    """Крупный выпадающий список диаметров труб."""
+    """Крупный выпадающий список диаметров труб с векторной стрелкой справа."""
 
     def __init__(self, **kwargs):
         kwargs.setdefault('dropdown_cls', ThemedDropDown)
@@ -307,7 +361,7 @@ class PipeSpinner(Spinner):
         self.valign = 'middle'
         self.shorten = True
         self.shorten_from = 'right'
-        self.padding = (dp(12), 0)
+        self.padding = (dp(14), 0)
 
         self._normal_rgba = hex_rgba('#222836')
         self._down_rgba = hex_rgba('#2F374A')
@@ -324,15 +378,13 @@ class PipeSpinner(Spinner):
                 ),
                 width=dp(1),
             )
-
-        self.arrow_lbl = Label(
-            text='v',
-            font_size=sp(14),
-            bold=True,
-            size_hint=(None, None),
-            size=(dp(24), dp(24)),
-        )
-        self.add_widget(self.arrow_lbl)
+            self._arrow_color_inst = Color(*hex_rgba('#9CA3AF'))
+            self._arrow_line = Line(
+                points=[0, 0, 0, 0, 0, 0],
+                width=dp(1.8),
+                cap='round',
+                joint='round',
+            )
 
         self.bind(
             pos=self._update_layout,
@@ -349,11 +401,15 @@ class PipeSpinner(Spinner):
         self._bg_rect.radius = [r]
         if w > 0 and h > 0:
             self._border_line.rounded_rectangle = (self.x, self.y, w, h, r)
-        self.text_size = (max(dp(40), w - dp(44)), h)
-        self.arrow_lbl.pos = (
-            self.right - dp(30),
-            self.center_y - self.arrow_lbl.height / 2,
-        )
+            cx = self.right - dp(20)
+            cy = self.center_y
+            s = dp(5)
+            self._arrow_line.points = [
+                cx - s, cy + s * 0.55,
+                cx, cy - s * 0.55,
+                cx + s, cy + s * 0.55,
+            ]
+        self.text_size = (max(dp(40), w - dp(48)), h)
 
     def _update_state_color(self, *args):
         self._bg_color_inst.rgba = (
@@ -364,8 +420,8 @@ class PipeSpinner(Spinner):
         self._normal_rgba = hex_rgba(theme['spinner_bg'])
         self._down_rgba = hex_rgba(theme['spinner_down'])
         self._border_color_inst.rgba = hex_rgba(theme['input_border'])
+        self._arrow_color_inst.rgba = hex_rgba(theme['text_muted'])
         self.color = hex_rgba(theme['text'])
-        self.arrow_lbl.color = hex_rgba(theme['text_muted'])
         self._update_state_color()
         if self._dropdown is not None and hasattr(
             self._dropdown, 'apply_current_theme'
@@ -397,10 +453,10 @@ class LengthInput(TextInput):
             cursor_color=hex_rgba(theme['accent']),
             selection_color=(*hex_rgba(theme['accent'])[:3], 0.35),
             cursor_width=dp(2),
-            font_size=sp(18),
-            padding=(dp(12), dp(10), dp(12), dp(10)),
+            font_size=sp(17),
+            padding=(dp(12), dp(12), dp(12), dp(10)),
             size_hint=(1, None),
-            height=dp(50),
+            height=dp(48),
             **kwargs,
         )
         self.bind(text=self._ensure_drawn, focus=self._ensure_drawn)
@@ -472,7 +528,7 @@ class SectionCard(RoundedPanel):
             padding=dp(12),
             spacing=dp(10),
             size_hint_y=None,
-            height=dp(182),
+            height=dp(180),
             **kwargs,
         )
         self._theme = theme
@@ -481,7 +537,7 @@ class SectionCard(RoundedPanel):
         self.on_input_focus = on_input_focus
 
         # Верхняя строка: номер участка, итог участка, кнопка удаления
-        top_row = BoxLayout(
+        self.top_row = BoxLayout(
             orientation='horizontal',
             size_hint_y=None,
             height=dp(36),
@@ -494,15 +550,16 @@ class SectionCard(RoundedPanel):
             bold=True,
             halign='left',
             valign='middle',
-            size_hint_x=0.35,
+            size_hint=(None, 1),
+            width=dp(96),
         )
         self.title_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
 
         self.subtotal_box = RoundedPanel(
             radius=8,
             border_width=0.5,
-            size_hint_x=0.45,
-            padding=(dp(6), 0),
+            size_hint=(1, 1),
+            padding=(dp(8), 0),
         )
         self.subtotal_lbl = Label(
             text='0.00 сек',
@@ -510,6 +567,7 @@ class SectionCard(RoundedPanel):
             bold=True,
             halign='center',
             valign='middle',
+            shorten=True,
         )
         self.subtotal_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
         self.subtotal_box.add_widget(self.subtotal_lbl)
@@ -524,9 +582,9 @@ class SectionCard(RoundedPanel):
         )
         self.delete_btn.bind(on_release=lambda *_: self.on_remove(self))
 
-        top_row.add_widget(self.title_lbl)
-        top_row.add_widget(self.subtotal_box)
-        top_row.add_widget(self.delete_btn)
+        self.top_row.add_widget(self.title_lbl)
+        self.top_row.add_widget(self.subtotal_box)
+        self.top_row.add_widget(self.delete_btn)
 
         # Строка выбора диаметра (на всю ширину карточки)
         self.spinner = PipeSpinner(
@@ -541,8 +599,8 @@ class SectionCard(RoundedPanel):
         length_row = BoxLayout(
             orientation='horizontal',
             size_hint_y=None,
-            height=dp(50),
-            spacing=dp(10),
+            height=dp(48),
+            spacing=dp(8),
         )
 
         self.length_lbl = Label(
@@ -552,13 +610,13 @@ class SectionCard(RoundedPanel):
             halign='left',
             valign='middle',
             size_hint=(None, 1),
-            width=dp(84),
+            width=dp(78),
         )
         self.length_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
 
         self.length_input = LengthInput(
             theme=theme,
-            hint_text='Например: 12.5 или 12,5',
+            hint_text='12.5 или 12,5',
         )
         self.length_input.bind(text=lambda *_: self.on_change())
         self.length_input.bind(focus=self._handle_focus)
@@ -566,7 +624,7 @@ class SectionCard(RoundedPanel):
         length_row.add_widget(self.length_lbl)
         length_row.add_widget(self.length_input)
 
-        self.add_widget(top_row)
+        self.add_widget(self.top_row)
         self.add_widget(self.spinner)
         self.add_widget(length_row)
 
@@ -581,8 +639,14 @@ class SectionCard(RoundedPanel):
 
     def set_deletable(self, can_delete):
         self.delete_btn.disabled = not can_delete
-        self.delete_btn.opacity = 1.0 if can_delete else 0.0
-        self.delete_btn.width = dp(74) if can_delete else dp(0)
+        if can_delete:
+            if self.delete_btn.parent is None:
+                self.top_row.add_widget(self.delete_btn)
+            self.delete_btn.opacity = 1.0
+            self.delete_btn.width = dp(74)
+        else:
+            if self.delete_btn.parent is not None:
+                self.top_row.remove_widget(self.delete_btn)
 
     def calculate(self):
         rate = PIPE_RATE_MAP.get(self.spinner.text, 0.0)
@@ -616,9 +680,10 @@ class PPUCalculatorRoot(BoxLayout):
     """Главный экран приложения."""
 
     def __init__(self, app_ref, **kwargs):
+        top_inset, bottom_inset = get_android_safe_insets_px()
         super().__init__(
             orientation='vertical',
-            padding=dp(10),
+            padding=(dp(10), dp(10) + top_inset, dp(10), dp(10) + bottom_inset),
             spacing=dp(8),
             **kwargs,
         )
@@ -629,24 +694,28 @@ class PPUCalculatorRoot(BoxLayout):
         top_bar = BoxLayout(
             orientation='horizontal',
             size_hint_y=None,
-            height=dp(42),
+            height=dp(48),
             spacing=dp(8),
         )
 
-        title_col = BoxLayout(orientation='vertical')
+        title_col = BoxLayout(orientation='vertical', spacing=dp(2))
         self.app_title_lbl = Label(
             text='Калькулятор ППУ • ПК-150',
-            font_size=sp(18),
+            font_size=sp(17),
             bold=True,
             halign='left',
-            valign='middle',
+            valign='bottom',
+            shorten=True,
+            size_hint_y=0.56,
         )
         self.app_title_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
         self.app_subtitle_lbl = Label(
-            text='Расчёт времени заливки составной трубы',
+            text='Время заливки трубы',
             font_size=sp(12),
             halign='left',
-            valign='middle',
+            valign='top',
+            shorten=True,
+            size_hint_y=0.44,
         )
         self.app_subtitle_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
         title_col.add_widget(self.app_title_lbl)
@@ -657,8 +726,9 @@ class PPUCalculatorRoot(BoxLayout):
             radius=10,
             font_size=sp(13),
             bold=True,
-            size_hint=(None, 1),
-            width=dp(96),
+            size_hint=(None, None),
+            size=(dp(92), dp(40)),
+            pos_hint={'center_y': 0.5},
         )
         self.theme_btn.bind(on_release=lambda *_: self.app_ref.toggle_theme())
 
@@ -768,6 +838,20 @@ class PPUCalculatorRoot(BoxLayout):
         # Первый участок по умолчанию
         self.add_section(scroll_down=False)
         self.apply_theme(self.app_ref.theme)
+
+        # Уточняем отступы после прикрепления окна Android
+        if platform == 'android':
+            Clock.schedule_once(self._update_safe_insets, 0.25)
+            Clock.schedule_once(self._update_safe_insets, 0.8)
+
+    def _update_safe_insets(self, dt=None):
+        top_inset, bottom_inset = get_android_safe_insets_px()
+        self.padding = (
+            dp(10),
+            dp(10) + top_inset,
+            dp(10),
+            dp(10) + bottom_inset,
+        )
 
     def _on_section_focus(self, card):
         Clock.schedule_once(lambda dt: self._ensure_card_visible(card), 0.12)
