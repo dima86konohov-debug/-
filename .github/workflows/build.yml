@@ -56,20 +56,29 @@ jobs:
             sudo mkdir -p "$ANDROID_HOME/tools/bin"
             sudo ln -s "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
           fi
-          ls -la "$ANDROID_HOME/build-tools"
 
-      - name: Point buildozer.spec to preinstalled SDK/NDK
+      - name: Prepare patched python-for-android (fix pip 26.3 bug)
         run: |
-          sed -i '/^android\.sdk_path\s*=/d; /^android\.ndk_path\s*=/d; /^android\.skip_update\s*=/d' buildozer.spec
-          sed -i "/^\[app\]/a android.sdk_path = $ANDROID_HOME\nandroid.ndk_path = $ANDROID_HOME/ndk/28.2.13676358\nandroid.skip_update = True" buildozer.spec
+          rm -rf "$RUNNER_TEMP/p4a"
+          git clone --depth 1 --branch v2026.05.09 https://github.com/kivy/python-for-android.git "$RUNNER_TEMP/p4a"
+          echo "Before patch:"
+          grep -n "pip install -U pip" "$RUNNER_TEMP/p4a/pythonforandroid/build.py" || true
+          sed -i "s/pip install -U pip/pip --version/g; s/pip install --upgrade pip/pip --version/g" "$RUNNER_TEMP/p4a/pythonforandroid/build.py"
+          echo "After patch:"
+          grep -n "pip --version" "$RUNNER_TEMP/p4a/pythonforandroid/build.py" || true
+
+      - name: Configure buildozer.spec for CI
+        run: |
+          sed -i '/^android\.sdk_path\s*=/d; /^android\.ndk_path\s*=/d; /^android\.skip_update\s*=/d; /^p4a\.source_dir\s*=/d' buildozer.spec
+          sed -i "/^\[app\]/a android.sdk_path = $ANDROID_HOME\nandroid.ndk_path = $ANDROID_HOME/ndk/28.2.13676358\nandroid.skip_update = True\np4a.source_dir = $RUNNER_TEMP/p4a" buildozer.spec
 
       - name: Cache Buildozer directory
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-p4a-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-p4a-patched-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-p4a-${{ runner.os }}-
+            buildozer-p4a-patched-${{ runner.os }}-
 
       - name: Build debug APK
         run: |
