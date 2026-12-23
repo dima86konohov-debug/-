@@ -88,6 +88,12 @@ jobs:
           restore-keys: |
             buildozer-p4a-cn211-${{ runner.os }}-
 
+      - name: Prepare Android keystore directory
+        run: |
+          sudo mkdir -p "$HOME/.config/.android" "$HOME/.android"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.config" "$HOME/.android"
+          chmod -R u+rwX "$HOME/.config/.android" "$HOME/.android"
+
       - name: Build debug APK
         run: |
           set +o pipefail
