@@ -57,15 +57,37 @@ jobs:
             sudo ln -s "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
           fi
 
-      - name: Prepare patched python-for-android (fix pip 26.3 bug)
+      - name: Prepare patched python-for-android
         run: |
           rm -rf "$RUNNER_TEMP/p4a"
           git clone --depth 1 --branch v2026.05.09 https://github.com/kivy/python-for-android.git "$RUNNER_TEMP/p4a"
-          sed -i "s/pip install -U pip/pip --version/g; s/pip install --upgrade pip/pip --version/g" "$RUNNER_TEMP/p4a/pythonforandroid/build.py"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          p = Path(os.environ["RUNNER_TEMP"]) / "p4a" / "pythonforandroid" / "build.py"
+          text = p.read_text(encoding="utf-8")
+
+          # 1. Отключаем сломанное самообновление pip 26.3 (#3364)
+          text = text.replace("pip install -U pip", "pip --version")
+          text = text.replace("pip install --upgrade pip", "pip --version")
+
+          # 2. Заменяем ссылку/строку charset_normalizer в requirements.txt на pure-python 2.1.1 (#3366 / #2051)
+          old = "venv/bin/pip install -v --target"
+          new = (
+              "sed -i s/.*charset.normalizer.*/charset-normalizer==2.1.1/I requirements.txt "
+              "&& venv/bin/pip install -v --target"
+          )
+          assert old in text, "Не найдена строка venv/bin/pip install -v --target в build.py"
+          text = text.replace(old, new)
+
+          p.write_text(text, encoding="utf-8")
+          print("OK: build.py успешно пропатчен")
+          PY
+          grep -n "charset.normalizer" "$RUNNER_TEMP/p4a/pythonforandroid/build.py"
 
       - name: Configure buildozer.spec for CI
         run: |
-          sed -i 's/^requirements\s*=.*/requirements = python3,kivy,charset-normalizer==2.1.1/' buildozer.spec
           sed -i '/^android\.sdk_path\s*=/d; /^android\.ndk_path\s*=/d; /^android\.skip_update\s*=/d; /^p4a\.source_dir\s*=/d' buildozer.spec
           sed -i "/^\[app\]/a android.sdk_path = $ANDROID_HOME\nandroid.ndk_path = $ANDROID_HOME/ndk/28.2.13676358\nandroid.skip_update = True\np4a.source_dir = $RUNNER_TEMP/p4a" buildozer.spec
           grep -nE "^(requirements|android\.sdk_path|android\.ndk_path|android\.skip_update|p4a\.source_dir)" buildozer.spec
@@ -74,9 +96,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-p4a-fixed-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-p4a-cnfix-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-p4a-fixed-${{ runner.os }}-
+            buildozer-p4a-cnfix-${{ runner.os }}-
 
       - name: Build debug APK
         run: |
