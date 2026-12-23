@@ -31,23 +31,45 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip autoconf automake autopoint gettext \
-            libtool pkg-config zlib1g-dev \
+            libtool libltdl-dev patch pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo6 \
             cmake libffi-dev libssl-dev
 
       - name: Install Buildozer
         run: |
           pip install --upgrade pip wheel
-          pip install buildozer==1.6.0 "setuptools<81" cython==0.29.34
+          pip install buildozer==1.6.0 "setuptools<81" cython==0.29.36
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Cache Buildozer SDK/NDK
+      - name: Install stable Android SDK & NDK
+        run: |
+          set +o pipefail
+          yes | sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          set -o pipefail
+          sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
+          sudo rm -rf "$ANDROID_HOME/build-tools/"*rc* "$ANDROID_HOME/build-tools/"*RC* 2>/dev/null || true
+          if [[ ! -x "$ANDROID_HOME/tools/bin/sdkmanager" ]]; then
+            sudo mkdir -p "$ANDROID_HOME/tools/bin"
+            sudo ln -s "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
+          fi
+          ls -la "$ANDROID_HOME/build-tools"
+
+      - name: Point buildozer.spec to preinstalled SDK/NDK
+        run: |
+          sed -i '/^android\.sdk_path\s*=/d; /^android\.ndk_path\s*=/d; /^android\.skip_update\s*=/d' buildozer.spec
+          sed -i "/^\[app\]/a android.sdk_path = $ANDROID_HOME\nandroid.ndk_path = $ANDROID_HOME/ndk/28.2.13676358\nandroid.skip_update = True" buildozer.spec
+
+      - name: Cache Buildozer directory
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-sdk-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-p4a-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-sdk-${{ runner.os }}-
+            buildozer-p4a-${{ runner.os }}-
 
       - name: Build debug APK
         run: |
