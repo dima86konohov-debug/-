@@ -35,12 +35,11 @@ jobs:
             libncurses5-dev libncursesw5-dev libtinfo6 \
             cmake libffi-dev libssl-dev
 
-      - name: Install Buildozer in virtualenv
+      - name: Install Buildozer
         run: |
-          python -m venv "$RUNNER_TEMP/buildozer-venv"
-          "$RUNNER_TEMP/buildozer-venv/bin/pip" install --upgrade pip wheel
-          "$RUNNER_TEMP/buildozer-venv/bin/pip" install buildozer==1.6.0 "setuptools<81" cython==0.29.34
-          echo "$RUNNER_TEMP/buildozer-venv/bin" >> "$GITHUB_PATH"
+          pip install --upgrade pip wheel
+          pip install buildozer==1.6.0 "setuptools<81" cython==0.29.34
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Cache Buildozer SDK/NDK
         uses: actions/cache@v4
